@@ -13,7 +13,7 @@ import time
 import urllib.parse
 
 from github_source import SourceError
-from scanner import MAX_FILE_BYTES, MAX_FILES, MAX_MEMBERS, MAX_TOTAL_BYTES
+from scanner import EXCLUDED_DIRS, MAX_FILE_BYTES, MAX_FILES, MAX_MEMBERS, MAX_TOTAL_BYTES
 
 HOST_RE = re.compile(r"(?=.{1,253}\Z)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\Z")
 PART_RE = re.compile(r"[A-Za-z0-9_.-]{1,100}\Z")
@@ -36,6 +36,12 @@ def parse_git_url(url):
             not HOST_RE.fullmatch(hostname) or hostname.lower() != hostname or
             hostname.endswith((".local", ".internal", ".localhost", ".test", ".example"))):
         raise SourceError("仅支持无凭证、无端口的公网域名 HTTPS Git 地址")
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        pass
+    else:
+        raise SourceError("不接受 IP 地址，请使用公网域名")
     parts = parsed.path.strip("/").split("/")
     if (len(parts) < 2 or len(parts) > 10 or any(
             not PART_RE.fullmatch(p) or p in (".", "..") for p in parts)):
@@ -64,8 +70,11 @@ def run_git(args, *, folder, env, deadline, limit=MAX_TREE_BYTES):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise SourceError("Git 仓库处理超时")
-    proc = subprocess.Popen(args, cwd=folder, env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, start_new_session=True, preexec_fn=limit_process)
+    try:
+        proc = subprocess.Popen(args, cwd=folder, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, start_new_session=True, preexec_fn=limit_process)
+    except OSError as exc:
+        raise SourceError("Git 命令不可用或执行失败") from exc
     try:
         # read(limit+1) 可能等待输出结束；进程组由服务端计时器负责中断。
         import threading
@@ -161,7 +170,8 @@ def fetch_git_archive(url):
                 if not OID_RE.fullmatch(oid):
                     raise SourceError("Git 对象编号格式错误")
                 if (path.startswith("/") or "\\" in path or any(
-                        component in ("", ".", "..") for component in path.split("/"))):
+                        component in ("", ".", "..") for component in path.split("/")) or
+                        any(component in EXCLUDED_DIRS for component in path.split("/")[:-1])):
                     continue
                 # 超限文件保留名称为零字节占位符，仍可识别 README/.env/Windows 扩展名。
                 if size > MAX_FILE_BYTES or size < 0 or index >= MAX_FILES or used_bytes + size > MAX_TOTAL_BYTES:

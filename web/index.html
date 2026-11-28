@@ -9,11 +9,11 @@
 </head>
 <body>
   <main class="wrap">
-    <header><div class="badge">REPO / CHECK</div><h1>Git 仓库接入体检</h1><p>一个链接，快速了解公开 GitHub 项目的接入准备与静态风险。</p></header>
+    <header><div class="badge">REPO / CHECK</div><h1>Git 仓库接入体检</h1><p>一个链接，快速了解公开 HTTPS Git 项目的接入准备与静态风险。</p></header>
     <form id="form" class="panel input-row">
       <label for="url">仓库地址</label>
-      <div class="controls"><input id="url" type="url" required placeholder="https://github.com/owner/repo" autocomplete="url"><button id="submit" type="submit">开始体检 →</button></div>
-      <small>只支持公开 GitHub 仓库首页 · 不运行项目代码 · 评分仅供参考</small>
+      <div class="controls"><input id="url" type="url" required placeholder="https://gitlab.com/group/repo.git" autocomplete="url"><button id="submit" type="submit">开始体检 →</button></div>
+      <small>支持公开 HTTPS Git 地址（GitHub / GitLab / Gitee / 自建服务）· 不运行项目代码 · 评分仅供参考</small>
     </form>
     <p id="message" role="status" aria-live="polite"></p>
     <section id="report" hidden aria-label="体检报告">

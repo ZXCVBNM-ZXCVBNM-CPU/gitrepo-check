@@ -1,4 +1,5 @@
 import io
+import ipaddress
 import json
 import tarfile
 import threading
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 from app import Handler
 from github_source import SourceError, fetch_archive, parse_github_url
+from git_source import fetch_git_archive, git_command, parse_git_url, public_addresses, safe_env
 from scanner import scan_archive
 
 SHA = "a" * 40
@@ -94,6 +96,51 @@ class CheckerTests(unittest.TestCase):
                 fetch_archive("demo", "project")
             self.assertEqual(mocked.call_count, 2)
 
+    def test_generic_https_url_and_dns_restrictions(self):
+        self.assertEqual(parse_git_url("https://gitlab.com/group/sub/repo.git"),
+                         ("https://gitlab.com/group/sub/repo.git", "gitlab.com"))
+        for bad in ("http://gitlab.com/a/b", "https://127.0.0.1/a/b",
+                    "https://localhost/a/b", "https://gitlab.com:443/a/b",
+                    "https://user@gitlab.com/a/b", "https://gitlab.com/a/%2e%2e/b",
+                    "https://gitlab.com/a/b?token=x", "https://gitlab.com/a/../b"):
+            with self.subTest(bad=bad), self.assertRaises(SourceError):
+                parse_git_url(bad)
+        with patch("git_source.socket.getaddrinfo", return_value=[
+                (None, None, None, None, ("8.8.8.8", 443)),
+                (None, None, None, None, ("127.0.0.1", 443))]):
+            with self.assertRaises(SourceError):
+                public_addresses("evil.org")
+        with patch("git_source.socket.getaddrinfo", return_value=[
+                (None, None, None, None, ("8.8.8.8", 443))]):
+            self.assertEqual(public_addresses("example.org"), [ipaddress.ip_address("8.8.8.8")])
+        self.assertNotIn("https_proxy", safe_env())
+        self.assertIn("http.followRedirects=false", git_command("example.org", [ipaddress.ip_address("8.8.8.8")]))
+
+    def test_generic_git_snapshot_and_missing_blob(self):
+        listing = (b"100644 blob " + b"1" * 40 + b" 5\tREADME.md\x00" +
+                   b"100644 blob " + b"2" * 40 + b" 600000\t.env\x00" +
+                   b"160000 commit " + b"3" * 40 + b" -\tsubmodule\x00")
+        def fake_git(args, **kwargs):
+            if "clone" in args:
+                return b""
+            if "rev-parse" in args:
+                return (SHA + "\n").encode()
+            if "ls-tree" in args:
+                return listing
+            if "cat-file" in args:
+                return b"hello"
+            raise AssertionError(args)
+        with patch("git_source.public_addresses", return_value=[ipaddress.ip_address("8.8.8.8")]), \
+             patch("git_source.run_git", side_effect=fake_git), \
+             patch.dict("git_source.os.environ", {"REPO_GIT_PROXY": ""}):
+            archive, commit, canonical, omitted, truncated = fetch_git_archive("https://gitlab.com/a/b.git")
+        report = scan_archive(archive, canonical, commit, omitted_paths=omitted, pre_partial=truncated)
+        self.assertEqual(omitted, {".env"})
+        self.assertTrue(report["checks"]["readme"])
+        self.assertEqual(report["finding_counts"]["env"], 1)
+        self.assertEqual(report["stats"]["scanned_files"], 1)
+        self.assertTrue(report["stats"]["partial"])
+
     def test_http_api(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -108,6 +155,10 @@ class CheckerTests(unittest.TestCase):
                     report = json.load(response)
                     self.assertEqual(report["score"], 100)
                     self.assertEqual(response.headers["Cache-Control"], "no-store")
+            with patch("app.fetch_git_archive", return_value=(archive, SHA, "https://gitlab.com/a/b", set(), False)):
+                request = urllib.request.Request(url, data=b'{"url":"https://gitlab.com/a/b"}')
+                with urllib.request.urlopen(request, timeout=3) as response:
+                    self.assertEqual(json.load(response)["score"], 100)
             request = urllib.request.Request(url, data=b'{"url":"https://evil.test/a/b"}')
             with self.assertRaises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(request, timeout=3)
