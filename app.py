@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from github_source import SourceError, fetch_archive, parse_github_url
+from git_source import fetch_git_archive, parse_git_url
 from scanner import scan_archive
 
 WEB = Path(__file__).parent / "web"
@@ -39,9 +40,15 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 raise ValueError("invalid body")
-            owner, repo = parse_github_url(payload.get("url"))
-            archive, commit = fetch_archive(owner, repo)
-            report = scan_archive(archive, f"https://github.com/{owner}/{repo}", commit)
+            url, host = parse_git_url(payload.get("url"))
+            if host == "github.com":
+                owner, repo = parse_github_url(url)
+                archive, commit = fetch_archive(owner, repo)
+                report = scan_archive(archive, f"https://github.com/{owner}/{repo}", commit)
+            else:
+                archive, commit, canonical, omitted, truncated = fetch_git_archive(url)
+                report = scan_archive(archive, canonical, commit,
+                                      omitted_paths=omitted, pre_partial=truncated)
             return self.send_json(200, report)
         except (ValueError, TypeError) as exc:
             return self.send_json(400, {"error": "请求格式错误"})

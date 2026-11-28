@@ -37,15 +37,16 @@ def is_env_file(name):
     return (base == ".env" or base.startswith(".env.")) and not base.endswith((".example", ".sample", ".template", ".dist"))
 
 
-def scan_archive(archive, repository, commit):
-    """archive 是 tar.gz 字节；返回与 commit 绑定的 JSON 可序列化报告。"""
+def scan_archive(archive, repository, commit, *, omitted_paths=(), pre_partial=False):
+    """archive 是 tar.gz 字节；omitted_paths 是只有文件名占位符的未读取文件。"""
     names = set()
     findings = []
     counts = {"path": 0, "secret": 0, "windows": 0, "env": 0}
     scanned = 0
     used_bytes = 0
     skipped = 0
-    partial = False
+    partial = pre_partial
+    omitted_paths = set(omitted_paths)
 
     def add(kind, severity, title, path, line=None):
         counts[kind] += 1
@@ -76,7 +77,7 @@ def scan_archive(archive, repository, commit):
                     add("windows", "中", "Windows 专用脚本", path)
                 if is_env_file(path):
                     add("env", "高", ".env 文件被纳入仓库归档", path)
-                if member.size > MAX_FILE_BYTES or scanned >= MAX_FILES or used_bytes + member.size > MAX_TOTAL_BYTES:
+                if path in omitted_paths or member.size > MAX_FILE_BYTES or scanned >= MAX_FILES or used_bytes + member.size > MAX_TOTAL_BYTES:
                     skipped += 1
                     partial = True
                     continue
